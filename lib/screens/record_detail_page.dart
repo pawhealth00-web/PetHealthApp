@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'health_insights.dart';
 import 'meal_slots.dart';
@@ -24,6 +27,16 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
   final Map<String, String> _choices = {};
   final Set<String> _behaviors = {};
 
+  Widget _storedPoopPhoto(String encoded) {
+    try {
+      return Image.memory(base64Decode(encoded), height: 210,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const Text('照片無法載入'));
+    } catch (_) {
+      return const Text('照片資料無法讀取');
+    }
+  }
+
   static const _labels = <String, String>{
     'mealType': '餐別', 'brand': '品牌', 'foodName': '食品名稱',
     'amount': '份量', 'unit': '單位', 'supplement': '補充品',
@@ -37,7 +50,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
     'nextDate': '下次施打日期', 'title': '醫療項目', 'clinic': '醫院',
     'doctor': '醫師', 'doseNumber': '第幾劑', 'note': '備註', 'notes': '備註',
     'reportText': '醫師報告全文',
-    'cost': '就醫費用',
+    'cost': '費用（NT\$）',
   };
   static const _fields = <String, List<String>>{
     'diet': ['mealType', 'brand', 'foodName', 'amount', 'unit',
@@ -46,7 +59,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
     'poop': ['count', 'frequency', 'shape', 'color', 'consistency', 'note'],
     'behavior': ['mood', 'activity_level', 'sleep_status',
       'appetite_change', 'abnormal_behaviors', 'notes'],
-    'vaccine': ['vaccineName', 'doseNumber', 'clinic', 'doctor', 'nextDate', 'note'],
+    'vaccine': ['vaccineName', 'doseNumber', 'clinic', 'doctor', 'nextDate', 'cost', 'note'],
     'medical': ['title', 'clinic', 'doctor', 'cost', 'note', 'reportText'],
   };
   static const _options = <String, List<String>>{
@@ -115,7 +128,10 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
       for (final entry in _controllers.entries) {
         final raw = entry.value.text.trim();
         if (['amount', 'finishedRatio', 'activity_level', 'count', 'doseNumber', 'cost'].contains(entry.key)) {
-          if (raw.isNotEmpty && num.tryParse(raw) == null) throw FormatException('${_labels[entry.key]}請輸入數字');
+          if (raw.isNotEmpty && (num.tryParse(raw) == null ||
+              entry.key == 'cost' && num.parse(raw) < 0)) {
+            throw FormatException('${_labels[entry.key]}請輸入大於或等於 0 的數字');
+          }
           updates[entry.key] = raw.isEmpty ? null : num.parse(raw);
         } else {
           updates[entry.key] = raw;
@@ -233,6 +249,10 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
       TextField(controller: _controllers[field],
         keyboardType: ['amount', 'finishedRatio', 'activity_level', 'count', 'doseNumber', 'cost'].contains(field)
             ? TextInputType.number : TextInputType.text,
+        inputFormatters: ['amount', 'cost'].contains(field)
+            ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]
+            : ['finishedRatio', 'activity_level', 'count', 'doseNumber'].contains(field)
+                ? [FilteringTextInputFormatter.digitsOnly] : null,
         maxLines: field == 'reportText' ? 8 :
             field == 'note' || field == 'notes' ? 3 : 1,
         maxLength: field == 'reportText' ? 6000 : null,
@@ -296,6 +316,8 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
             if (!_editing && '${data['photoUrl'] ?? ''}'.isNotEmpty)
               Image.network(data['photoUrl'].toString(), height: 210,
                 errorBuilder: (_, __, ___) => const Text('照片無法載入')),
+            if (!_editing && '${data['photoBase64'] ?? ''}'.isNotEmpty)
+              _storedPoopPhoto(data['photoBase64'].toString()),
             if (!_editing && '${data['reportPhotoUrl'] ?? ''}'.isNotEmpty)
               Column(children: [
                 const ListTile(title: Text('醫師報告照片')),

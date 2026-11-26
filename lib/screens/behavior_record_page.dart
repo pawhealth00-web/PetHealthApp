@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'record_page_app_bar.dart';
 import 'health_insights.dart';
 import 'record_detail_page.dart';
 
@@ -27,7 +28,6 @@ class BehaviorRecordPage extends StatefulWidget {
 class _BehaviorRecordPageState extends State<BehaviorRecordPage> {
   static const _green = Color(0xFF1F5B46);
   static const _lightGreen = Color(0xFFE7F4E9);
-  static const _orange = Color(0xFFF58A5B);
   static const _red = Color(0xFFD93645);
 
   final _notesController = TextEditingController();
@@ -229,14 +229,22 @@ class _BehaviorRecordPageState extends State<BehaviorRecordPage> {
                               ?.map((value) => value.toString())
                               .join('、') ??
                           '無異常';
-                      return ListTile(
+                      final needsAttention = HealthInsights.needsAttention(data);
+                      return Container(
+                        margin: const EdgeInsets.symmetric(vertical: 4),
+                        decoration: BoxDecoration(
+                          color: needsAttention ? const Color(0xFFFFEBEE) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: ListTile(
                         onTap: () => Navigator.push(context, MaterialPageRoute(
                           builder: (_) => RecordDetailPage(reference: record.reference,
                             petId: widget.petId))),
                         contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                        leading: const CircleAvatar(
-                          backgroundColor: _lightGreen,
-                          child: Icon(Icons.pets, color: _green),
+                        leading: CircleAvatar(
+                          backgroundColor: needsAttention ? const Color(0xFFFFCDD2) : _lightGreen,
+                          child: Icon(Icons.pets,
+                            color: needsAttention ? const Color(0xFFC62828) : _green),
                         ),
                         title: Text(
                           data['date_key']?.toString() ?? '',
@@ -247,6 +255,7 @@ class _BehaviorRecordPageState extends State<BehaviorRecordPage> {
                         ),
                         trailing: const Icon(Icons.edit_outlined),
                         isThreeLine: true,
+                        ),
                       );
                     },
                   );
@@ -263,28 +272,7 @@ class _BehaviorRecordPageState extends State<BehaviorRecordPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAF8),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: _green,
-        elevation: 0,
-        centerTitle: true,
-        title: const Text(
-          '行為紀錄',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          IconButton(
-            tooltip: '歷史紀錄',
-            onPressed: _showHistory,
-            icon: const Icon(Icons.history),
-          ),
-          const SizedBox(width: 8),
-        ],
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(2),
-          child: Divider(height: 2, thickness: 2, color: _orange),
-        ),
-      ),
+      appBar: buildRecordPageAppBar(title: '行為紀錄', onHistory: _showHistory),
       body: SafeArea(
         child: SingleChildScrollView(
           controller: _scrollController,

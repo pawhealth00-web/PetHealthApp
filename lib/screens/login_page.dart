@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:http/http.dart' as http;
 
 import 'main_screen.dart';
 
@@ -16,7 +16,6 @@ class _LoginPageState extends State<LoginPage> {
   final TextEditingController _passwordController = TextEditingController();
 
   bool _isProcessing = false;
-  bool _isTestingBackend = false;
   bool _obscurePassword = true;
 
   // 顯示下方提示訊息
@@ -37,9 +36,8 @@ class _LoginPageState extends State<LoginPage> {
 
   // 檢查 Email 格式
   bool _isValidEmail(String email) {
-    return RegExp(
-      r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
-    ).hasMatch(email);
+    return RegExp(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$')
+        .hasMatch(email);
   }
 
   // 檢查登入及註冊欄位
@@ -245,6 +243,7 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
+      await FirebaseAuth.instance.setLanguageCode('zh-TW');
       await FirebaseAuth.instance.sendPasswordResetEmail(
         email: email,
       );
@@ -296,43 +295,6 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   // 測試 Render 後端連線
-  Future<void> _testBackend() async {
-    setState(() {
-      _isTestingBackend = true;
-    });
-
-    try {
-      final response = await http
-          .get(
-        Uri.parse('https://pethealth-backend.onrender.com'),
-      )
-          .timeout(const Duration(seconds: 60));
-
-      if (!mounted) return;
-
-      if (response.statusCode == 200) {
-        _showMessage(
-          '✅ PawHealth 後端連線成功！',
-          backgroundColor: Colors.green,
-        );
-      } else {
-        _showMessage(
-          '❌ 後端回應異常：${response.statusCode}',
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-
-      _showMessage('❌ 後端連線失敗：$e');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isTestingBackend = false;
-        });
-      }
-    }
-  }
-
   @override
   void dispose() {
     _emailController.dispose();
@@ -406,6 +368,8 @@ class _LoginPageState extends State<LoginPage> {
             TextField(
               controller: _emailController,
               keyboardType: TextInputType.emailAddress,
+              inputFormatters: [FilteringTextInputFormatter.allow(
+                RegExp(r'[A-Za-z0-9._%+@-]'))],
               textInputAction: TextInputAction.next,
               autocorrect: false,
               decoration: const InputDecoration(
@@ -518,26 +482,6 @@ class _LoginPageState extends State<LoginPage> {
               ),
             ),
 
-            const SizedBox(height: 12),
-
-            OutlinedButton.icon(
-              onPressed:
-              _isTestingBackend ? null : _testBackend,
-              icon: _isTestingBackend
-                  ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                ),
-              )
-                  : const Icon(Icons.cloud_done),
-              label: Text(
-                _isTestingBackend
-                    ? '正在連接後端……'
-                    : '測試後端連線',
-              ),
-            ),
           ],
         ),
       ),

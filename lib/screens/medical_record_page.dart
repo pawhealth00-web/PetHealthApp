@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'health_insights.dart';
@@ -358,7 +359,7 @@ class _MedicalEntryFormState extends State<_MedicalEntryForm> {
         'clinic': _clinic.text.trim(), 'doctor': _doctor.text.trim(),
         'note': _note.text.trim(), 'recordDate': Timestamp.fromDate(_date),
         if (!vaccine) 'reportText': _reportText.text.trim(),
-        if (!vaccine && cost != null) 'cost': cost,
+        if (cost != null) 'cost': cost,
         if (reportPhotoUrl != null) 'reportPhotoUrl': reportPhotoUrl,
         'owner_uid': FirebaseAuth.instance.currentUser?.uid,
         'createdAt': FieldValue.serverTimestamp(),
@@ -453,9 +454,11 @@ class _MedicalEntryFormState extends State<_MedicalEntryForm> {
             decoration: const InputDecoration(labelText: '醫師')),
           TextFormField(controller: _note,
             decoration: const InputDecoration(labelText: '備註'), maxLines: 2),
-          if (!widget.vaccineOnly) TextFormField(controller: _cost,
+          TextFormField(controller: _cost,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: '就醫費用（選填）')),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+            decoration: InputDecoration(labelText: widget.vaccineOnly
+                ? '疫苗費用（選填，NT\$）' : '就醫費用（選填，NT\$）')),
           if (!widget.vaccineOnly) ...[
             const SizedBox(height: 12),
             TextFormField(

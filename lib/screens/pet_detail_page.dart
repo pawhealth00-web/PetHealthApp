@@ -15,11 +15,13 @@ import 'history_record_page.dart';
 class PetDetailPage extends StatefulWidget {
   final String petId;
   final String petName;
+  final int initialTab;
 
   const PetDetailPage({
     super.key,
     required this.petId,
     required this.petName,
+    this.initialTab = 0,
   });
 
   @override
@@ -30,6 +32,14 @@ class _PetDetailPageState extends State<PetDetailPage> {
   static const Color _green = Color(0xFF2E7D5B);
   static const Color _background = Color(0xFFF5F7F2);
   int _currentIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialTab >= 0 && widget.initialTab <= 3
+        ? widget.initialTab
+        : 0;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -336,16 +346,17 @@ class _PetDetailPageState extends State<PetDetailPage> {
     final data = record.data();
     final type = HealthInsights.type(data);
     final config = _typeConfig(type);
+    final needsAttention = HealthInsights.needsAttention(data);
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       elevation: 0,
-      color: Colors.white,
+      color: needsAttention ? const Color(0xFFFFEBEE) : Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         leading: CircleAvatar(
-          backgroundColor: config.color.withOpacity(0.12),
-          child: Icon(config.icon, color: config.color),
+          backgroundColor: needsAttention ? const Color(0xFFFFCDD2) : config.color.withOpacity(0.12),
+          child: Icon(config.icon, color: needsAttention ? const Color(0xFFC62828) : config.color),
         ),
         title: Text(RecordPresentation.title(data), style: const TextStyle(fontWeight: FontWeight.bold)),
         subtitle: Text(RecordPresentation.subtitle(data), maxLines: 2, overflow: TextOverflow.ellipsis),

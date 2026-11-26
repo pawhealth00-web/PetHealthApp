@@ -16,6 +16,16 @@ class _MedicalClaimSelectorPageState extends State<MedicalClaimSelectorPage> {
   String? _aiPrecheckNote;
   final Map<String, bool> _selectedRecordsMap = {};
 
+  void _showProof(String url) {
+    showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+      title: const Text('就醫證明'),
+      content: Image.network(url, width: 420,
+        errorBuilder: (_, __, ___) => const Text('無法載入證明照片')),
+      actions: [TextButton(onPressed: () => Navigator.pop(dialogContext),
+        child: const Text('關閉'))],
+    ));
+  }
+
   Future<void> _exportAndPreCheckClaim(List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) async {
     final selectedRecords = <Map<String, dynamic>>[];
 
@@ -29,7 +39,7 @@ class _MedicalClaimSelectorPageState extends State<MedicalClaimSelectorPage> {
           "diagnosis": (data['diagnosis'] ?? data['title'] ?? data['note'] ?? data['symptom'] ?? '一般醫療診察').toString(),
           // 舊 API 要求數字；未填費用用 0，畫面明確標示未填。
           "cost": double.tryParse('${data['cost'] ?? ''}') ?? 0.0,
-          "receipt_url": (data['receiptUrl'] ?? '').toString(),
+          "receipt_url": (data['claimProofUrl'] ?? data['receiptUrl'] ?? '').toString(),
         });
       }
     }
@@ -177,9 +187,10 @@ class _MedicalClaimSelectorPageState extends State<MedicalClaimSelectorPage> {
 
                         final isSelected = _selectedRecordsMap[recordId] ?? false;
 
+                        final proofUrl = '${data['claimProofUrl'] ?? ''}';
                         return Card(
                           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                          child: CheckboxListTile(
+                          child: Column(children: [CheckboxListTile(
                             activeColor: Colors.teal,
                             title: Text(
                               diagnosis,
@@ -193,6 +204,17 @@ class _MedicalClaimSelectorPageState extends State<MedicalClaimSelectorPage> {
                               });
                             },
                           ),
+                            Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                              child: Wrap(spacing: 8, children: [
+                                if (proofUrl.isEmpty) const Text(
+                                  '請自行保存就醫證明，依保險公司要求送件',
+                                  style: TextStyle(color: Colors.black54)),
+                                if (proofUrl.isNotEmpty) TextButton.icon(
+                                  onPressed: () => _showProof(proofUrl),
+                                  icon: const Icon(Icons.visibility_outlined),
+                                  label: const Text('查看證明')),
+                              ])),
+                          ]),
                         );
                       },
                     ),

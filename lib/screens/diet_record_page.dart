@@ -1,10 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'record_detail_page.dart';
 import 'record_presentation.dart';
 import 'meal_slots.dart';
 import 'health_insights.dart';
+import 'record_page_app_bar.dart';
 
 class DietRecordPage extends StatefulWidget {
   final String petId;
@@ -132,6 +134,7 @@ class _DietRecordPageState extends State<DietRecordPage> {
                   TextField(
                     controller: amount,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
                     decoration: const InputDecoration(labelText: '預設份量（選填）'),
                   ),
                   DropdownButtonFormField<String>(
@@ -444,17 +447,30 @@ class _DietRecordPageState extends State<DietRecordPage> {
                       final dateText = date == null
                           ? '日期未記錄'
                           : '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-                      return ListTile(
+                      final needsAttention = HealthInsights.needsAttention(data);
+                      return Container(
+                        margin: const EdgeInsets.symmetric(vertical: 4),
+                        decoration: BoxDecoration(
+                          color: needsAttention ? const Color(0xFFFFEBEE) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12)),
+                        child: ListTile(
                         onTap: () => Navigator.push(context, MaterialPageRoute(
                           builder: (_) => RecordDetailPage(reference: doc.reference,
                             petId: widget.petId))),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                        leading: const CircleAvatar(
-                          backgroundColor: Color(0xFFEAF4EC),
-                          child: Icon(Icons.restaurant, color: _green),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        leading: CircleAvatar(
+                          backgroundColor: needsAttention
+                              ? const Color(0xFFFFCDD2) : const Color(0xFFEAF4EC),
+                          child: Icon(Icons.restaurant,
+                            color: needsAttention ? const Color(0xFFC62828) : _green),
                         ),
                         title: Text(RecordPresentation.title(data)),
                         subtitle: Text('$dateText ・ ${RecordPresentation.subtitle(data)}'),
+                        trailing: needsAttention ? const Tooltip(
+                          message: '此筆飲食紀錄有需要留意的狀況',
+                          child: Icon(Icons.warning_amber_rounded,
+                            color: Color(0xFFC62828))) : null,
+                        ),
                       );
                     },
                   );
@@ -480,25 +496,14 @@ class _DietRecordPageState extends State<DietRecordPage> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAF8),
+      appBar: buildRecordPageAppBar(title: '飲食紀錄', onHistory: _showHistory),
+      body: ListView(
       controller: _scrollController,
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
       children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Text('飲食紀錄',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: _green)),
-            ),
-            IconButton(
-              tooltip: '歷史紀錄',
-              onPressed: _showHistory,
-              icon: const Icon(Icons.history, color: _green, size: 30),
-            ),
-          ],
-        ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 16),
         _label('紀錄日期'),
         _tapField(_dateText, Icons.calendar_month_outlined, _pickDate),
         const SizedBox(height: 24),
@@ -752,6 +757,7 @@ class _DietRecordPageState extends State<DietRecordPage> {
           ),
         ],
       ],
+      ),
     );
   }
 
@@ -787,6 +793,8 @@ class _DietRecordPageState extends State<DietRecordPage> {
           controller: controller,
           onChanged: onChanged,
           keyboardType: keyboardType,
+          inputFormatters: keyboardType == null ? null :
+              [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
           maxLines: maxLines,
           decoration: InputDecoration(
             hintText: hint,

@@ -46,14 +46,23 @@ class CategoryHistoryPage extends StatelessWidget {
                 separatorBuilder: (_, __) => const Divider(),
                 itemBuilder: (context, index) {
                   final doc = docs[index];
-                  final date = HealthInsights.date(doc.data());
-                  return ListTile(
-                    title: Text(RecordPresentation.title(doc.data())),
+                  final data = doc.data();
+                  final date = HealthInsights.date(data);
+                  final needsAttention = HealthInsights.needsAttention(data);
+                  return Container(
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    decoration: BoxDecoration(
+                      color: needsAttention ? const Color(0xFFFFEBEE) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: ListTile(
+                    title: Text(RecordPresentation.title(data)),
                     subtitle: Text('${date.year}/${date.month}/${date.day} · '
-                        '${RecordPresentation.subtitle(doc.data())}'),
+                        '${RecordPresentation.subtitle(data)}'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.push(context, MaterialPageRoute(
                       builder: (_) => RecordDetailPage(reference: doc.reference, petId: petId))),
+                    ),
                   );
                 },
               );

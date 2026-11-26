@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 class CreatePetProfilePage extends StatefulWidget {
@@ -235,6 +236,7 @@ class _CreatePetProfilePageState extends State<CreatePetProfilePage> {
               TextFormField(
                 controller: _weightController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
                 decoration: _decoration('體重 kg（選填）', Icons.monitor_weight_outlined),
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) return null;

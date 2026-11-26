@@ -233,14 +233,17 @@ class _HistoryRecordPageState extends State<HistoryRecordPage> {
     final data = doc.data();
     final type = HealthInsights.type(data);
     final config = _typeConfig(type);
+    final needsAttention = HealthInsights.needsAttention(data);
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       elevation: 0,
-      color: Colors.white,
+      color: needsAttention ? const Color(0xFFFFEBEE) : Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        leading: CircleAvatar(backgroundColor: config.$3.withValues(alpha: .12), child: Icon(config.$2, color: config.$3)),
+        leading: CircleAvatar(
+          backgroundColor: needsAttention ? const Color(0xFFFFCDD2) : config.$3.withValues(alpha: .12),
+          child: Icon(config.$2, color: needsAttention ? const Color(0xFFC62828) : config.$3)),
         title: Text(RecordPresentation.title(data), style: const TextStyle(fontWeight: FontWeight.bold)),
         subtitle: Text(RecordPresentation.subtitle(data), maxLines: 2, overflow: TextOverflow.ellipsis),
         trailing: Text(_displayDate(_dateOf(data)), style: const TextStyle(color: Colors.grey, fontSize: 12)),

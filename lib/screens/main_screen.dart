@@ -29,7 +29,8 @@ class _MainScreenState extends State<MainScreen> {
   late final Stream<QuerySnapshot<Map<String, dynamic>>> _petsStream;
   int _selectedPetIndex = 0;
   String? _selectedPetId;
-  List<QueryDocumentSnapshot<Map<String, dynamic>>> _latestPets = [];
+  String? _deletingPetId;
+  bool _savingOrder = false;
 
   @override
   void initState() {
@@ -94,11 +95,11 @@ class _MainScreenState extends State<MainScreen> {
     // StreamBuilder 會自動收到 Firestore 更新，不需要 setState 重新查詢。
   }
 
-  void _openPetDetail({required String petId, required String petName}) {
+  void _openPetDetail({required String petId, required String petName, int initialTab = 0}) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => PetDetailPage(petId: petId, petName: petName),
+        builder: (_) => PetDetailPage(petId: petId, petName: petName, initialTab: initialTab),
       ),
     );
   }
@@ -128,6 +129,132 @@ class _MainScreenState extends State<MainScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _reorderPets(
+      List<QueryDocumentSnapshot<Map<String, dynamic>>> pets) async {
+    if (pets.length < 2 || _savingOrder || _deletingPetId != null) return;
+    final arranged = List<QueryDocumentSnapshot<Map<String, dynamic>>>.of(pets);
+    final result = await showDialog<List<String>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, updateDialog) => AlertDialog(
+          title: const Text('調整寵物順序'),
+          content: SizedBox(
+            width: 360,
+            height: (arranged.length * 68.0).clamp(180.0, 400.0).toDouble(),
+            child: ReorderableListView.builder(
+              buildDefaultDragHandles: false,
+              itemCount: arranged.length,
+              onReorder: (oldIndex, newIndex) {
+                updateDialog(() {
+                  if (newIndex > oldIndex) newIndex--;
+                  arranged.insert(newIndex, arranged.removeAt(oldIndex));
+                });
+              },
+              itemBuilder: (context, index) => ListTile(
+                key: ValueKey(arranged[index].id),
+                title: Text(arranged[index].data()['name']?.toString() ?? '寵物'),
+                trailing: ReorderableDragStartListener(
+                  index: index,
+                  child: const Icon(Icons.drag_handle, semanticLabel: '拖曳排序'),
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext,
+                arranged.map((pet) => pet.id).toList()),
+              child: const Text('儲存順序'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() => _savingOrder = true);
+    try {
+      for (var start = 0; start < result.length; start += 200) {
+        final batch = FirebaseFirestore.instance.batch();
+        final end = start + 200 < result.length ? start + 200 : result.length;
+        for (var index = start; index < end; index++) {
+          batch.update(FirebaseFirestore.instance.collection('pets').doc(result[index]),
+              {'sortOrder': index});
+        }
+        await batch.commit();
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('寵物順序已儲存')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('儲存順序失敗：$error')));
+    } finally {
+      if (mounted) setState(() => _savingOrder = false);
+    }
+  }
+
+  Future<void> _deletePet(String petId, String petName) async {
+    if (_deletingPetId != null || _savingOrder) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('刪除「$petName」？'),
+        content: const Text('這會永久刪除寵物資料及其健康、行為、醫療紀錄，無法復原。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('確定刪除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deletingPetId = petId);
+    try {
+      final userId = FirebaseAuth.instance.currentUser?.uid;
+      final firestore = FirebaseFirestore.instance;
+      final petRef = firestore.collection('pets').doc(petId);
+      final pet = await petRef.get();
+      if (userId == null || pet.data()?['owner_uid'] != userId) {
+        throw StateError('沒有刪除這隻寵物的權限');
+      }
+      await _deleteQuery(firestore.collection('health_records')
+          .where('petId', isEqualTo: petId));
+      await _deleteQuery(petRef.collection('behavior_records'));
+      await _deleteQuery(petRef.collection('medical_records'));
+      await petRef.delete();
+      if (!mounted) return;
+      setState(() => _selectedPetId = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已刪除「$petName」及相關紀錄')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 7),
+        content: Text('刪除未完成：$error。請確認網路後重試；部分紀錄可能已移除。'),
+      ));
+    } finally {
+      if (mounted) setState(() => _deletingPetId = null);
+    }
+  }
+
+  Future<void> _deleteQuery(Query<Map<String, dynamic>> query) async {
+    while (true) {
+      final docs = (await query.limit(200).get()).docs;
+      if (docs.isEmpty) break;
+      final batch = FirebaseFirestore.instance.batch();
+      for (final doc in docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+    }
   }
 
   String _getGreeting() {
@@ -242,16 +369,27 @@ class _MainScreenState extends State<MainScreen> {
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: '編輯寵物資料',
-                onPressed: () => _openEditPetPage(
-                  petId: petDoc.id,
-                  petName: name,
-                  species: species,
-                  gender: gender,
-                  photoBase64: photo,
-                ),
-                icon: const Icon(Icons.edit_outlined, color: Colors.white),
+              PopupMenuButton<String>(
+                tooltip: '寵物選項',
+                enabled: _deletingPetId == null && !_savingOrder,
+                icon: const Icon(Icons.more_vert, color: Colors.white),
+                onSelected: (action) {
+                  if (action == 'edit') {
+                    _openEditPetPage(
+                      petId: petDoc.id,
+                      petName: name,
+                      species: species,
+                      gender: gender,
+                      photoBase64: photo,
+                    );
+                  } else if (action == 'delete') {
+                    _deletePet(petDoc.id, name);
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('編輯寵物')),
+                  PopupMenuItem(value: 'delete', child: Text('刪除寵物')),
+                ],
               ),
             ],
           ),
@@ -391,24 +529,13 @@ class _MainScreenState extends State<MainScreen> {
         selectedIndex: 0,
         onDestinationSelected: (index) {
           if (index == 1) {
-            final pets = _latestPets;
-            if (pets.isNotEmpty) {
-              final pet = pets[_selectedPetIndex.clamp(0, pets.length - 1).toInt()];
-              _openPetDetail(petId: pet.id,
-                petName: pet.data()['name']?.toString() ?? '寵物');
-            } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('請先新增寵物')));
-            }
-          } else if (index == 2) {
             _openHistory();
-          } else if (index == 3) {
+          } else if (index == 2) {
             _openProfile();
           }
         },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), label: '首頁'),
-          NavigationDestination(icon: Icon(Icons.pets_outlined), label: '寵物'),
           NavigationDestination(icon: Icon(Icons.history), label: '健康存摺'),
           NavigationDestination(icon: Icon(Icons.person_outline), label: '我的'),
         ],
@@ -429,8 +556,15 @@ class _MainScreenState extends State<MainScreen> {
               ),
             );
           }
-          final pets = snapshot.data?.docs ?? [];
-          _latestPets = pets;
+          final pets = snapshot.data?.docs.toList() ??
+              <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+          pets.sort((a, b) {
+            final aOrder = a.data()['sortOrder'];
+            final bOrder = b.data()['sortOrder'];
+            final result = (aOrder is num ? aOrder : 2147483647)
+                .compareTo(bOrder is num ? bOrder : 2147483647);
+            return result != 0 ? result : a.id.compareTo(b.id);
+          });
           if (pets.isNotEmpty) {
             final rememberedIndex = _selectedPetId == null
                 ? -1
@@ -456,12 +590,18 @@ class _MainScreenState extends State<MainScreen> {
             _selectedPetId = null;
           }
 
-          void openSelectedPet() {
-            if (pets.isEmpty) return;
+          void openSelectedPet([int initialTab = 0]) {
+            if (pets.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('請先新增寵物')),
+              );
+              return;
+            }
             final pet = pets[_selectedPetIndex];
             _openPetDetail(
               petId: pet.id,
               petName: pet.data()['name']?.toString() ?? '未知寵物',
+              initialTab: initialTab,
             );
           }
 
@@ -479,11 +619,24 @@ class _MainScreenState extends State<MainScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Text('我的寵物', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF24372F))),
-                      TextButton.icon(
-                        onPressed: _openCreatePetPage,
-                        icon: const Icon(Icons.add, size: 19),
-                        label: const Text('新增'),
-                        style: TextButton.styleFrom(foregroundColor: primaryColor),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: '調整寵物順序',
+                            onPressed: pets.length < 2 || _savingOrder ||
+                                _deletingPetId != null
+                                ? null : () => _reorderPets(pets),
+                            icon: const Icon(Icons.swap_vert),
+                            color: primaryColor,
+                          ),
+                          TextButton.icon(
+                            onPressed: _deletingPetId == null ? _openCreatePetPage : null,
+                            icon: const Icon(Icons.add, size: 19),
+                            label: const Text('新增'),
+                            style: TextButton.styleFrom(foregroundColor: primaryColor),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -556,10 +709,26 @@ class _MainScreenState extends State<MainScreen> {
                     const SizedBox(height: 14),
                     _featureCard(
                       icon: Icons.restaurant_outlined,
-                      title: '進入寵物健康管理',
-                      subtitle: '總覽、每日紀錄、AI、醫療與保險',
-                      color: const Color(0xFFE28B57),
-                      onTap: openSelectedPet,
+                      title: '飲食紀錄',
+                      subtitle: '記錄餐點、食慾與飲水狀況',
+                      color: primaryColor,
+                      onTap: () => openSelectedPet(1),
+                    ),
+                    const SizedBox(height: 10),
+                    _featureCard(
+                      icon: Icons.mood_outlined,
+                      title: '行為紀錄',
+                      subtitle: '記錄情緒、活動與睡眠狀況',
+                      color: primaryColor,
+                      onTap: () => openSelectedPet(2),
+                    ),
+                    const SizedBox(height: 10),
+                    _featureCard(
+                      icon: Icons.pets_outlined,
+                      title: '排便紀錄',
+                      subtitle: '記錄頻率、形狀與顏色',
+                      color: primaryColor,
+                      onTap: () => openSelectedPet(3),
                     ),
                   ],
                 ],

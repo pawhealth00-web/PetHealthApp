@@ -13,7 +13,7 @@ class HealthInsights {
     '食慾下降': 12,
     '進食量偏低': 10,
     '飲水不足': 8,
-    '更換食品': 3,
+    // 更換食品是資訊，單獨出現時不扣分。
 
     // 行為
     '抽搐': 30,
@@ -30,7 +30,9 @@ class HealthInsights {
     '黑色糞便': 25,
     '灰白色糞便': 15,
     '糞便偏軟': 8,
+    '水狀糞便': 15,
     '糞便乾硬': 6,
+    '其他異常行為': 6,
   };
 
   static DateTime date(Map<String, dynamic> data) {
@@ -80,7 +82,7 @@ class HealthInsights {
       }
       if (data['waterStatus'] == '不足') found.add('飲水不足');
       if (data['finishedRatio'] is num &&
-          (data['finishedRatio'] as num) < 40) {
+          (data['finishedRatio'] as num) <= 40) {
         found.add('進食量偏低');
       }
       if (data['changedFood'] == true) found.add('更換食品');
@@ -98,7 +100,9 @@ class HealthInsights {
           '${data['shape'] ?? ''}'.contains('糊')) {
         found.add('糞便偏軟');
       }
-      if (consistency.contains('乾硬')) found.add('糞便乾硬');
+      if ('${data['shape'] ?? ''}'.contains('水狀')) found.add('水狀糞便');
+      if (consistency.contains('乾硬') ||
+          '${data['shape'] ?? ''}'.contains('顆粒')) found.add('糞便乾硬');
     }
 
     if (kind == 'behavior') {
@@ -122,10 +126,32 @@ class HealthInsights {
         if (penaltyRules.containsKey(item) && !found.contains(item)) {
           found.add(item);
         }
+        if (item == '其他' && !found.contains('其他異常行為')) {
+          found.add('其他異常行為');
+        }
       }
     }
 
     return found;
+  }
+
+  /// Highlight a record with an observed abnormality. A food change alone
+  /// is informational and does not make the whole record look alarming.
+  static bool needsAttention(Map<String, dynamic> data) {
+    final kind = type(data);
+    if (!['diet', 'poop', 'behavior'].contains(kind)) return false;
+    if (warnings(data).any((warning) => warning != '更換食品')) return true;
+
+    final note = '${data['note'] ?? ''} ${data['notes'] ?? ''}';
+    if (RegExp('吐毛球|乾嘔|反胃|腹瀉|血便|拒食|精神不佳|不舒服|異常')
+        .hasMatch(note)) return true;
+    if (kind == 'diet') {
+      return data['finishedRatio'] is num &&
+          (data['finishedRatio'] as num) <= 40;
+    }
+    if (kind == 'poop') return data['frequency'] == '三日以上一次';
+    return (data['abnormal_behaviors'] as List?)
+            ?.any((value) => value.toString() != '無異常') ?? false;
   }
 
   static int penalty(String warning) => penaltyRules[warning] ?? 5;
@@ -148,6 +174,9 @@ class HealthInsights {
     return DateTime(value.year, value.month, value.day);
   }
 
+  static Set<String> _scoreWarnings(Map<String, dynamic> record) =>
+      warnings(record).where((warning) => warning != '更換食品').toSet();
+
   static bool _observed(Map<String, dynamic> record) {
     return switch (type(record)) {
       'diet' => ('${record['foodName'] ?? record['foodType'] ?? ''}'
@@ -165,9 +194,9 @@ class HealthInsights {
     };
   }
 
-  /// 每種警訊只看最近一次出現；同類別之後每有一個完整、無警訊的
-  /// 紀錄日，就減少 10 分舊扣分。當天若也有異常，不視為恢復。
-  /// 歷史出現次數另外保留在 [warningCounts]，不會反覆扣到零分。
+  /// Each warning is counted once at its latest occurrence in the last seven
+  /// days. Two consecutive, observed symptom-free days are required before
+  /// recovery starts; later clean days remove at most three points each.
   static Map<String, int> deductionBreakdown(
     Iterable<Map<String, dynamic>> records, {
     String? category,
@@ -183,7 +212,7 @@ class HealthInsights {
     for (final record in items) {
       final kind = type(record);
       final day = _day(record);
-      final found = warnings(record).toSet();
+      final found = _scoreWarnings(record);
       if (found.isNotEmpty) {
         warnedDays.putIfAbsent(kind, () => <DateTime>{}).add(day);
         final latest = lastWarning.putIfAbsent(kind, () => <String, DateTime>{});
@@ -200,10 +229,21 @@ class HealthInsights {
     for (final entry in lastWarning.entries) {
       final kind = entry.key;
       for (final warning in entry.value.entries) {
-        final daysRecovered = (cleanDays[kind] ?? <DateTime>{}).where((day) =>
-            day.isAfter(warning.value) &&
-            !(warnedDays[kind]?.contains(day) ?? false)).length;
-        final remaining = penalty(warning.key) - 10 * daysRecovered;
+        var streak = 0;
+        var recovered = 0;
+        final today = _day({'recordDate': DateTime.now()});
+        for (var day = warning.value.add(const Duration(days: 1));
+            !day.isAfter(today);
+            day = day.add(const Duration(days: 1))) {
+          if ((warnedDays[kind]?.contains(day) ?? false) ||
+              !(cleanDays[kind]?.contains(day) ?? false)) {
+            streak = 0;
+            continue;
+          }
+          streak++;
+          if (streak >= 3) recovered += 3;
+        }
+        final remaining = penalty(warning.key) - recovered;
         if (remaining > 0) {
           deductions.update(warning.key, (value) => value + remaining,
               ifAbsent: () => remaining);
@@ -224,15 +264,16 @@ class HealthInsights {
       return ['diet', 'poop', 'behavior'].contains(recordType);
     });
     for (final record in items) {
-      for (final warning in warnings(record).toSet()) {
+      for (final warning in _scoreWarnings(record)) {
         counts.update(warning, (value) => value + 1, ifAbsent: () => 1);
       }
     }
     return counts;
   }
 
-  /// 只有有內容且未記錄警訊的紀錄才可能加分；每類每天至多一次。
-  /// 一週穩定紀錄最多加 20 分，異常之後另一天恢復加 6 分。
+  /// One bonus per calendar day, across all categories. Three consecutive
+  /// observed clean days are needed; days with a warning or no observation
+  /// break the streak. No automatic six-point recovery bonus.
   static Map<String, int> bonusBreakdown(
     Iterable<Map<String, dynamic>> records, {String? category}
   ) {
@@ -242,33 +283,31 @@ class HealthInsights {
           ? ['diet', 'behavior', 'poop'].contains(kind)
           : kind == category;
     }).toList()..sort((a, b) => date(a).compareTo(date(b)));
-    final countedDays = <String>{};
-    final warningDays = <String>{};
-    final warnedOn = <String, DateTime>{};
-    var normalPoints = 0;
-    var recovered = false;
+    final cleanDays = <DateTime>{};
+    final warningDays = <DateTime>{};
     for (final record in items) {
-      if (warnings(record).isEmpty) continue;
-      final day = date(record);
-      warningDays.add('${type(record)}-${DateTime(day.year, day.month, day.day).toIso8601String()}');
+      final day = _day(record);
+      if (_scoreWarnings(record).isNotEmpty) {
+        warningDays.add(day);
+      } else if (_observed(record)) {
+        cleanDays.add(day);
+      }
     }
-    for (final record in items) {
-      final kind = type(record);
-      final day = DateTime(date(record).year, date(record).month, date(record).day);
-      if (warnings(record).isNotEmpty) {
-        warnedOn[kind] = day;
+    var streak = 0;
+    var normalPoints = 0;
+    final today = _day({'recordDate': DateTime.now()});
+    for (var day = today.subtract(const Duration(days: 6));
+        !day.isAfter(today);
+        day = day.add(const Duration(days: 1))) {
+      if (warningDays.contains(day) || !cleanDays.contains(day)) {
+        streak = 0;
         continue;
       }
-      if (!_observed(record)) continue;
-      final dayKey = '$kind-${day.toIso8601String()}';
-      if (warningDays.contains(dayKey)) continue;
-      if (countedDays.add(dayKey)) normalPoints += 4;
-      final earlier = warnedOn[kind];
-      if (earlier != null && day.isAfter(earlier)) recovered = true;
+      streak++;
+      if (streak >= 3) normalPoints += 4;
     }
     return {
       if (normalPoints > 0) '穩定紀錄': normalPoints.clamp(0, 20).toInt(),
-      if (recovered) '異常後恢復': 6,
     };
   }
 
@@ -282,13 +321,25 @@ class HealthInsights {
           ? ['diet', 'poop', 'behavior'].contains(recordType)
           : recordType == category;
     }).toList();
-    if (items.isEmpty) return null;
+    if (items.isEmpty || !items.any(_observed)) return null;
     final deductions = deductionBreakdown(items, category: category)
         .values
         .fold<int>(0, (sum, points) => sum + points);
     final bonuses = bonusBreakdown(items, category: category)
         .values.fold<int>(0, (sum, points) => sum + points);
-    return (baseScore + bonuses - deductions).clamp(0, 100).toInt();
+    var result = (baseScore + bonuses - deductions).clamp(0, 100).toInt();
+    if (items.any((record) => _scoreWarnings(record).isNotEmpty)) {
+      // A score of 85+ is labelled stable by level(); keep the label aligned
+      // with a still-visible warning in the seven-day summary.
+      result = result.clamp(0, 84).toInt();
+    }
+    final urgentCutoff = DateTime.now().subtract(const Duration(hours: 72));
+    if (items.any((record) => !date(record).isBefore(urgentCutoff) &&
+        _scoreWarnings(record).any((warning) =>
+            ['抽搐', '疑似血便', '黑色糞便'].contains(warning)))) {
+      result = result.clamp(0, 69).toInt();
+    }
+    return result;
   }
 
   static String level(int? score) {
@@ -305,7 +356,7 @@ class HealthInsights {
             ['diet', 'poop', 'behavior'].contains(type(record)))
         .toList();
     if (items.isEmpty) return '最近七天沒有紀錄，健康分數暫不計算。';
-    final found = items.expand(warnings).toSet().toList();
+    final found = items.expand(_scoreWarnings).toSet().toList();
     if (found.isEmpty) return '最近七天尚無記錄到的異常，請繼續觀察。';
     return '近期記錄：${found.take(4).join('、')}。若症狀持續或加劇，請諮詢獸醫。';
   }

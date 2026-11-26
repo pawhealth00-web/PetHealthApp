@@ -1,12 +1,15 @@
-import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:image/image.dart' as img;
+import 'health_insights.dart';
 import 'record_detail_page.dart';
+import 'record_page_app_bar.dart';
 
 class PoopRecordPage extends StatefulWidget {
   final String petId;
@@ -39,12 +42,10 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
   String _color = '深褐色';
   String _consistency = '適中';
   Uint8List? _photoBytes;
-  String? _photoName;
   bool _isSaving = false;
   bool _photoUploaded = false;
   DocumentReference<Map<String, dynamic>>? _savedRecord;
   String? _saveStatus;
-  double? _uploadProgress;
   String? _aiAnalysis;
 
   String get _dateText =>
@@ -64,23 +65,17 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
     try {
       final image = await _picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 65,
+        imageQuality: 70,
         maxWidth: 1280,
         maxHeight: 1280,
       );
       if (image == null) return;
       final bytes = await image.readAsBytes().timeout(const Duration(seconds: 15));
+      final prepared = _compressPhoto(bytes);
       if (!mounted) return;
-      if (bytes.lengthInBytes > 2 * 1024 * 1024) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('照片超過 2 MB，請選擇較小的照片')));
-        return;
-      }
       setState(() {
-        _photoBytes = bytes;
-        _photoName = image.name;
+        _photoBytes = prepared;
         _photoUploaded = false;
-        _uploadProgress = null;
       });
     } catch (e) {
       if (mounted) {
@@ -91,29 +86,25 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
     }
   }
 
-  Future<String?> _uploadPhoto() async {
-    if (_photoBytes == null) return null;
-    final extension = (_photoName ?? '').toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-    final ref = FirebaseStorage.instance.ref().child(
-      'poop_records/${widget.petId}/${DateTime.now().millisecondsSinceEpoch}.$extension',
-    );
-    final metadata = SettableMetadata(
-      contentType: extension == 'png' ? 'image/png' : 'image/jpeg',
-    );
-    final task = ref.putData(_photoBytes!, metadata);
-    final subscription = task.snapshotEvents.listen((snapshot) {
-      if (!mounted || snapshot.totalBytes == 0) return;
-      setState(() => _uploadProgress = snapshot.bytesTransferred / snapshot.totalBytes);
-    });
-    try {
-      await task.timeout(const Duration(seconds: 25));
-      return await ref.getDownloadURL().timeout(const Duration(seconds: 10));
-    } catch (_) {
-      unawaited(task.cancel().then((_) {}).catchError((Object _) {}));
-      rethrow;
-    } finally {
-      await subscription.cancel();
+  /// Keep the base64 field safely below Firestore's 1 MiB document limit.
+  Uint8List _compressPhoto(Uint8List bytes) {
+    if (bytes.lengthInBytes > 12 * 1024 * 1024) {
+      throw const FormatException('照片超過 12 MB，請改選較小的照片');
     }
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null) throw const FormatException('無法讀取這張照片，請改選 JPG 或 PNG');
+    for (final maxSide in [900, 720, 560]) {
+      final scale = math.min(1.0, maxSide / math.max(decoded.width, decoded.height));
+      final resized = img.copyResize(decoded,
+        width: math.max(1, (decoded.width * scale).round()),
+        height: math.max(1, (decoded.height * scale).round()),
+      );
+      for (final quality in [70, 55, 40]) {
+        final output = img.encodeJpg(resized, quality: quality);
+        if (output.lengthInBytes <= 500 * 1024) return output;
+      }
+    }
+    throw const FormatException('壓縮後照片仍太大，請選擇較小的照片');
   }
 
   String _makeLocalAnalysis() {
@@ -137,8 +128,7 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
   Future<void> _saveRecord() async {
     setState(() {
       _isSaving = true;
-      _saveStatus = _savedRecord == null ? '正在儲存紀錄…' : '正在重試上傳照片…';
-      _uploadProgress = null;
+      _saveStatus = _savedRecord == null ? '正在儲存紀錄…' : '正在重試儲存照片…';
     });
     try {
       if (_savedRecord == null) {
@@ -163,18 +153,19 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
       if (!mounted) return;
       setState(() => _aiAnalysis = _makeLocalAnalysis());
       if (_photoBytes != null && !_photoUploaded) {
-        setState(() => _saveStatus = '紀錄已儲存，照片上傳中…');
+        setState(() => _saveStatus = '紀錄已儲存，照片儲存中…');
         try {
-          final photoUrl = await _uploadPhoto();
-          if (photoUrl != null) await _savedRecord!.update({'photoUrl': photoUrl});
+          await _savedRecord!.update({
+            'photoBase64': base64Encode(_photoBytes!),
+            'photoContentType': 'image/jpeg',
+          }).timeout(const Duration(seconds: 30));
           _photoUploaded = true;
         } catch (error) {
           if (!mounted) return;
-          final reason = error is TimeoutException ? '連線逾時' :
-              error is FirebaseException ? (error.message ?? error.code) : '$error';
+          final reason = error is FirebaseException ? (error.message ?? error.code) : '$error';
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             duration: const Duration(seconds: 8),
-            content: Text('文字紀錄已儲存，照片未上傳（$reason）。請檢查網路或 Firebase Storage 權限，再按「重試照片上傳」。'),
+            content: Text('文字紀錄已儲存，照片尚未儲存（$reason）。請檢查網路後按「重試照片儲存」。'),
           ));
           return;
         }
@@ -189,7 +180,7 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_savedRecord == null ? '儲存失敗：$e' : '文字紀錄已儲存，但照片連結更新失敗：$e')),
+          SnackBar(content: Text(_savedRecord == null ? '儲存失敗：$e' : '文字紀錄已儲存，但照片尚未儲存：$e')),
         );
       }
     } finally {
@@ -240,15 +231,24 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
                   final date = timestamp?.toDate();
                   final dateText = date == null ? '日期未記錄' :
                       '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-                  return ListTile(
+                  final needsAttention = HealthInsights.needsAttention(data);
+                  return Card(
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    elevation: 0,
+                    color: needsAttention ? const Color(0xFFFFEBEE) : Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    child: ListTile(
                     onTap: () => Navigator.push(context, MaterialPageRoute(
                       builder: (_) => RecordDetailPage(reference: doc.reference,
                           petId: widget.petId))),
-                    leading: const CircleAvatar(backgroundColor: _lightGreen,
-                        child: Icon(Icons.pets, color: _green)),
+                    leading: CircleAvatar(
+                      backgroundColor: needsAttention ? const Color(0xFFFFCDD2) : _lightGreen,
+                      child: Icon(Icons.pets,
+                        color: needsAttention ? const Color(0xFFC62828) : _green)),
                     title: Text(dateText),
                     subtitle: Text('${data['frequency'] ?? '未填頻率'} ・ ${data['shape'] ?? '未填形狀'} ・ ${data['color'] ?? '未填顏色'}'),
                     trailing: const Icon(Icons.edit_outlined),
+                    ),
                   );
                 },
               );
@@ -268,9 +268,7 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
       _color = '深褐色';
       _consistency = '適中';
       _photoBytes = null;
-      _photoName = null;
       _photoUploaded = false;
-      _uploadProgress = null;
       _savedRecord = null;
       _aiAnalysis = null;
     });
@@ -282,28 +280,14 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAF8),
+      appBar: buildRecordPageAppBar(title: '排便紀錄', onHistory: _showHistory),
+      body: ListView(
       controller: _scrollController,
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
       children: [
-        Row(
-          children: [
-            const Expanded(child: Text(
-              '排便紀錄', textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: _green,
-              ),
-            )),
-            IconButton(
-              tooltip: '歷史紀錄',
-              onPressed: _showHistory,
-              icon: const Icon(Icons.history, color: _green, size: 30),
-            ),
-          ],
-        ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 16),
         _sectionTitle(Icons.event_note_rounded, '基本資訊'),
         const SizedBox(height: 16),
         _dateField(),
@@ -355,7 +339,6 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
         if (_saveStatus != null) ...[
           Text(_saveStatus!, textAlign: TextAlign.center,
               style: const TextStyle(color: _green)),
-          if (_uploadProgress != null) LinearProgressIndicator(value: _uploadProgress),
           const SizedBox(height: 12),
         ],
         SizedBox(
@@ -383,7 +366,7 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
             )
                 : Text(
               _savedRecord == null ? '儲存紀錄' :
-                  _photoUploaded || _photoBytes == null ? '已儲存' : '重試照片上傳',
+                  _photoUploaded || _photoBytes == null ? '已儲存' : '重試照片儲存',
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
             ),
           ),
@@ -397,6 +380,7 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
           ),
         ],
       ],
+      ),
     );
   }
 
@@ -575,7 +559,7 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
             Icon(Icons.cloud_upload_rounded, color: _buttonGreen, size: 48),
             SizedBox(height: 12),
             Text(
-              '上傳照片選填',
+              '加入糞便照片（選填）',
               style: TextStyle(fontSize: 17, color: _buttonGreen),
             ),
           ],
@@ -593,7 +577,6 @@ class _PoopRecordPageState extends State<PoopRecordPage> {
                   tooltip: '移除照片',
                   onPressed: () => setState(() {
                     _photoBytes = null;
-                    _photoName = null;
                   }),
                   icon: const Icon(Icons.close, color: Colors.white),
                 ),
