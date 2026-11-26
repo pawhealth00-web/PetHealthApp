@@ -230,12 +230,11 @@ class _BehaviorRecordPageState extends State<BehaviorRecordPage> {
                               .join('、') ??
                           '無異常';
                       final needsAttention = HealthInsights.needsAttention(data);
-                      return Container(
+                      return Card(
                         margin: const EdgeInsets.symmetric(vertical: 4),
-                        decoration: BoxDecoration(
-                          color: needsAttention ? const Color(0xFFFFEBEE) : Colors.transparent,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
+                        elevation: 0,
+                        color: needsAttention ? const Color(0xFFFFEBEE) : Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         child: ListTile(
                         onTap: () => Navigator.push(context, MaterialPageRoute(
                           builder: (_) => RecordDetailPage(reference: record.reference,
